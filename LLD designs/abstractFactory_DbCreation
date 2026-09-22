@@ -1,0 +1,65 @@
+#include <bits/stdc++.h>
+using namespace std ;
+
+
+// 1. ABSTRACT PRODUCT INTERFACE
+class Db {
+public:
+    virtual ~Db() = default;
+    virtual void saveData() = 0;
+};
+
+// Concrete Products
+class S3 : public Db {
+public:
+    void saveData() override {
+        cout << "Saving data to AWS S3\n";
+    }
+};
+
+class AzureBlob : public Db {
+public:
+    void saveData() override {
+        cout << "Saving data to Azure Blob\n";
+    }
+};
+
+// 2. ABSTRACT FACTORY INTERFACE (The Key to OCP)
+class DbFactory {
+public:
+    virtual ~DbFactory() = default;
+    virtual unique_ptr<Db> createDb() = 0; // Pure virtual factory method
+};
+
+// 3. CONCRETE FACTORIES (One per Product - No if-else needed!)
+class S3Factory : public DbFactory {
+public:
+    unique_ptr<Db> createDb() override {
+        return make_unique<S3>();
+    }
+};
+
+class AzureBlobFactory : public DbFactory {
+public:
+    unique_ptr<Db> createDb() override {
+        return make_unique<AzureBlob>();
+    }
+};
+
+// 4. CLIENT CODE
+// This function doesn't know (and doesn't care) which DB it is using!
+void executeBackup(DbFactory& factory) {
+    unique_ptr<Db> db = factory.createDb();
+    db->saveData();
+}
+
+int main() {
+    S3Factory s3Factory;
+    AzureBlobFactory azureFactory;
+
+    // We can swap providers without changing any business logic
+    executeBackup(s3Factory);
+    executeBackup(azureFactory);
+
+    return 0;
+}
