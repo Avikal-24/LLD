@@ -1,0 +1,165 @@
+/*
+===============================================================================
+PROBLEM STATEMENT: Configurable Alert / Message Pipeline (Decorator Pattern)
+===============================================================================
+Context:
+  You are building a message dispatch component where any sender implements:
+    - MessageSender::send(const std::string& message)
+
+Problem:
+  Callers want optional formatting or transformation steps—such as adding a
+  timestamp, marking a message as urgent, or masking/encoding content—when
+  sending a message. Subclassing for every combination leads to class explosion
+  and prevents changing behavior dynamically at runtime.
+
+Goal:
+  Implement the Decorator pattern in C++ using `MessageSender`, a base
+  `MessageDecorator`, and concrete decorators (`TimestampDecorator`,
+  `UrgentDecorator`, `MaskDecorator`) so behaviors can be stacked flexibly in
+  any order.
+
+Pattern Summary (Decorator):
+  - Intent: Attach additional responsibilities to an object dynamically.
+    Decorators provide a flexible alternative to subclassing for extending
+    functionality.
+  - Key trait: A Decorator IS-A `MessageSender` (same interface) AND HAS-A
+    `MessageSender` (wraps a component or another decorator).
+  - Order sensitivity: Nesting order matters! Outer decorators run first before
+    delegating inward to the wrapped object.
+  - Decorator vs. Adapter: Decorator keeps the same interface and adds
+    behavior; Adapter translates one interface into a different target interface.
+===============================================================================
+*/
+
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+// ============================================================================
+// 1. COMPONENT INTERFACE
+//    Defines the common operation that both concrete senders and decorators
+//    implement so they can be used interchangeably by callers.
+// ============================================================================
+class MessageSender {
+public:
+    virtual ~MessageSender() = default;
+    virtual void send(const std::string& message) = 0;
+};
+
+// ============================================================================
+// 2. CONCRETE COMPONENT
+//    Core implementation that performs the base action (sending the message).
+// ============================================================================
+class ConsoleSender : public MessageSender {
+public:
+    void send(const std::string& message) override {
+        std::cout << "[ConsoleSender] Delivered: " << message << "\n";
+    }
+};
+
+// ============================================================================
+// 3. BASE DECORATOR
+//    Implements `MessageSender` and holds a wrapped `MessageSender`.
+//    By default, it forwards `send()` directly to the wrapped component.
+// ============================================================================
+class MessageDecorator : public MessageSender {
+protected:
+    std::unique_ptr<MessageSender> wrapped;
+
+public:
+    explicit MessageDecorator(std::unique_ptr<MessageSender> sender)
+        : wrapped(std::move(sender)) {
+        if (!wrapped) {
+            throw std::invalid_argument("Wrapped MessageSender cannot be null");
+        }
+    }
+
+    void send(const std::string& message) override {
+        wrapped->send(message);
+    }
+};
+
+// ============================================================================
+// 4. CONCRETE DECORATORS
+//    Each decorator adds its own responsibility and delegates to `wrapped`.
+// ============================================================================
+
+// Prepends a sample timestamp before passing the message inward.
+class TimestampDecorator : public MessageDecorator {
+private:
+    std::string timestamp;
+
+public:
+    TimestampDecorator(std::unique_ptr<MessageSender> sender, std::string ts = "11:30 AM")
+        : MessageDecorator(std::move(sender)), timestamp(std::move(ts)) {}
+
+    void send(const std::string& message) override {
+        wrapped->send("[" + timestamp + "] " + message);
+    }
+};
+
+// Prepends an [URGENT] tag before passing the message inward.
+class UrgentDecorator : public MessageDecorator {
+public:
+    explicit UrgentDecorator(std::unique_ptr<MessageSender> sender)
+        : MessageDecorator(std::move(sender)) {}
+
+    void send(const std::string& message) override {
+        wrapped->send("[URGENT] " + message);
+    }
+};
+
+// Simple example of transforming message content (replaces "SECRET" with "***").
+class MaskSecretDecorator : public MessageDecorator {
+public:
+    explicit MaskSecretDecorator(std::unique_ptr<MessageSender> sender)
+        : MessageDecorator(std::move(sender)) {}
+
+    void send(const std::string& message) override {
+        std::string sanitized = message;
+        const std::string target = "SECRET";
+        size_t pos = 0;
+        while ((pos = sanitized.find(target, pos)) != std::string::npos) {
+            sanitized.replace(pos, target.length(), "***");
+            pos += 3;
+        }
+        wrapped->send(sanitized);
+    }
+};
+
+// ============================================================================
+// 5. DEMO / ENTRY POINT
+//    Shows dynamic stacking and how decorator nesting order affects output.
+// ============================================================================
+int main() {
+    try {
+        // Stack 1: Urgent -> Timestamp -> ConsoleSender
+        // Urgent runs first, then Timestamp, then ConsoleSender prints.
+        auto pipeline1 = std::make_unique<UrgentDecorator>(
+            std::make_unique<TimestampDecorator>(
+                std::make_unique<ConsoleSender>(),
+                "11:30 AM"
+            )
+        );
+        pipeline1->send("Disk usage at 95%");
+
+        // Stack 2: Timestamp -> Urgent -> MaskSecret -> ConsoleSender
+        // Notice how order changes the final formatted string.
+        auto pipeline2 = std::make_unique<TimestampDecorator>(
+            std::make_unique<UrgentDecorator>(
+                std::make_unique<MaskSecretDecorator>(
+                    std::make_unique<ConsoleSender>()
+                )
+            ),
+            "11:31 AM"
+        );
+        pipeline2->send("Token SECRET leaked in logs");
+    } catch (const std::exception& ex) {
+        std::cerr << "Error: " << ex.what() << "\n";
+        return 1;
+    }
+
+    return 0;
+}
