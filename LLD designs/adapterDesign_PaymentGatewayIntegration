@@ -1,0 +1,145 @@
+/*
+===============================================================================
+PROBLEM STATEMENT: Payment Gateway Integration (Adapter Design Pattern)
+===============================================================================
+Context:
+  You are building an Order Checkout Service for an e-commerce platform.
+  The checkout workflow depends on a uniform internal interface:
+    - PaymentProcessor::pay(double amount)
+    - PaymentProcessor::getStatus()
+
+Problem:
+  You must integrate an existing third-party SDK (`StripeSdk`) that CANNOT be
+  modified and uses a different interface and unit scale:
+    - StripeSdk::makeCharge(int cents)   -> expects integer cents (e.g., 2999)
+    - StripeSdk::checkPaymentState()     -> returns current payment state
+
+Goal:
+  Implement an Adapter (`StripeAdapter`) so `CheckoutService` can charge in
+  dollars (`double`) and check payment status through `PaymentProcessor`
+  without knowing anything about `StripeSdk`.
+
+Pattern Summary (Adapter):
+  - Intent: Convert the interface of an existing class (Adaptee) into another
+    interface clients expect (Target) so incompatible classes work together.
+  - When to use: Integrating legacy code, external SDKs, or third-party APIs
+    whose interfaces don't match your domain/client code.
+  - Adapter vs. Facade: Adapter translates/wraps an existing interface to fit
+    a target interface; Facade simplifies a complex subsystem into a higher-level
+    workflow.
+  - Adapter vs. Decorator: Adapter changes the interface; Decorator keeps the
+    same interface and adds behavior dynamically.
+===============================================================================
+*/
+
+#include <cmath>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+// ============================================================================
+// 1. TARGET INTERFACE
+//    The interface that client code (CheckoutService) is written against.
+// ============================================================================
+class PaymentProcessor {
+public:
+    virtual ~PaymentProcessor() = default;
+
+    // Amount is expressed in major currency units (e.g., dollars: 29.99)
+    virtual void pay(double amount) = 0;
+    virtual std::string getStatus() const = 0;
+};
+
+// ============================================================================
+// 2. ADAPTEE
+//    Existing third-party class with an incompatible interface & unit (cents).
+//    Assume this comes from an external library and cannot be modified.
+// ============================================================================
+class StripeSdk {
+private:
+    std::string state = "UNPAID";
+
+public:
+    // Expects amount in minor units (e.g., $29.99 -> 2999 cents)
+    void makeCharge(int cents) {
+        std::cout << "[StripeSdk] Charging " << cents << " cents...\n";
+        state = "PAID";
+    }
+
+    std::string checkPaymentState() const {
+        return state;
+    }
+};
+
+// ============================================================================
+// 3. OBJECT ADAPTER
+//    Implements Target (`PaymentProcessor`) and holds/wraps Adaptee (`StripeSdk`).
+//    Translates method calls and converts units (dollars -> cents).
+// ============================================================================
+class StripeAdapter : public PaymentProcessor {
+private:
+    std::unique_ptr<StripeSdk> stripe;
+
+public:
+    // Takes ownership of an existing StripeSdk instance; rejects null pointers.
+    explicit StripeAdapter(std::unique_ptr<StripeSdk> stripeSdk)
+        : stripe(std::move(stripeSdk)) {
+        if (!stripe) {
+            throw std::invalid_argument("StripeSdk instance cannot be null");
+        }
+    }
+
+    void pay(double amount) override {
+        if (amount <= 0.0) {
+            throw std::invalid_argument("Payment amount must be positive");
+        }
+
+        // Convert dollars to integer cents using std::llround to avoid floating-point
+        // truncation bugs (e.g., 29.99 * 100.0 can be ~2998.999999 in binary float).
+        long long cents = std::llround(amount * 100.0);
+        stripe->makeCharge(static_cast<int>(cents));
+    }
+
+    std::string getStatus() const override {
+        return stripe->checkPaymentState();
+    }
+};
+
+// ============================================================================
+// 4. CLIENT
+//    Depends ONLY on `PaymentProcessor`. Adding PayPalAdapter or RazorpayAdapter
+//    requires zero changes to `CheckoutService` (Open/Closed Principle).
+// ============================================================================
+class CheckoutService {
+private:
+    PaymentProcessor& processor;
+
+public:
+    explicit CheckoutService(PaymentProcessor& processor)
+        : processor(processor) {}
+
+    void checkout(double totalAmount) {
+        processor.pay(totalAmount);
+        std::cout << "[CheckoutService] Status: " << processor.getStatus() << "\n";
+    }
+};
+
+// ============================================================================
+// 5. DEMO / ENTRY POINT
+// ============================================================================
+int main() {
+    try {
+        auto stripeSdk = std::make_unique<StripeSdk>();
+        StripeAdapter stripeAdapter(std::move(stripeSdk));
+
+        CheckoutService checkout(stripeAdapter);
+        checkout.checkout(29.99);
+    } catch (const std::exception& ex) {
+        std::cerr << "Checkout error: " << ex.what() << "\n";
+        return 1;
+    }
+
+    return 0;
+}
